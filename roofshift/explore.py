@@ -42,8 +42,10 @@ def scenarios(rows):
 
 
 def main():
-    with Path("reports/tiles.csv").open(newline="") as stream:
-        data = scenarios(list(csv.DictReader(stream)))
+    data = {}
+    for direction, path in (("forward", "reports/tiles.csv"), ("reverse", "reports/reverse/tiles.csv")):
+        with Path(path).open(newline="") as stream:
+            data[direction] = scenarios(list(csv.DictReader(stream)))
     template = Path(__file__).with_name("explorer.html").read_text(encoding="utf-8")
     payload = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
     dest = Path("local/roofshift.html")

@@ -1,5 +1,6 @@
-"""Run a fixed Austin → Vienna comparison on a CPU."""
+"""Compare annotation strategies between Austin and Vienna on a CPU."""
 
+import argparse
 import csv
 from pathlib import Path
 
@@ -50,16 +51,17 @@ def counts(predicted, truth):
     return dict(tp=tp, fp=fp, fn=fn, iou=tp / union if union else np.nan)
 
 
-def write_csv(name, records):
-    with (REPORTS / name).open("w", newline="") as stream:
+def write_csv(path, records):
+    with path.open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=records[0], lineterminator="\n")
         writer.writeheader()
         writer.writerows(records)
 
 
-def main():
-    REPORTS.mkdir(exist_ok=True)
-    patches = catalog()
+def main(reverse=False):
+    out = REPORTS / "reverse" if reverse else REPORTS
+    out.mkdir(exist_ok=True, parents=True)
+    patches = catalog(reverse)
     roles = np.asarray([p.role for p in patches])
     source, pool, test = [np.flatnonzero(roles == role) for role in ("source", "pool", "test")]
     tiles = np.asarray([patches[i].tile for i in test])
@@ -71,8 +73,8 @@ def main():
     pool_x = x[pool]
     orders = list(policies(pool_x, predict(baseline, pool_x), TRIALS))
     del pool_x
-    write_csv("patches.csv", [vars(p) for p in patches])
-    write_csv("orders.csv", [
+    write_csv(out / "patches.csv", [vars(p) for p in patches])
+    write_csv(out / "orders.csv", [
         dict(policy=policy, seed=seed, rank=rank, name=patches[pool[j]].name)
         for policy, seed, order in orders
         for rank, j in enumerate(order, start=1)
@@ -97,9 +99,11 @@ def main():
             labels = np.r_[source, pool[order[:budget]]]
             evaluate(fit(x, y, sampled, labels), policy, seed, budget)
     evaluate(fit(x, y, sampled, np.r_[source, pool]), "all", 0, len(pool))
-    write_csv("metrics.csv", metrics)
-    write_csv("tiles.csv", per_tile)
+    write_csv(out / "metrics.csv", metrics)
+    write_csv(out / "tiles.csv", per_tile)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reverse", action="store_true", help="Train in Vienna and evaluate in Austin")
+    main(parser.parse_args().reverse)

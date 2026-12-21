@@ -1,5 +1,6 @@
 """Select patches from the catalog before looking at any labels."""
 
+import argparse
 import csv
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -18,12 +19,16 @@ HASHES = {
     "building/train.json": "7087deda9050121f1d13413b354ba0e5235e237d836f7385508dd32a2cc410da",
     "building/val.json": "1ed4a6d69d87feb86c5b7f1a1b36cee8228318feb33234fa554609ea4ed8440c",
 }
-# city, catalog split -> experiment role, sample count per original image
-PLAN = {
-    ("austin", "train"): ("source", 2),
-    ("vienna", "train"): ("pool", 3),
-    ("vienna", "val"): ("test", 6),
-}
+
+
+def plan(reverse=False):
+    """Keep the per-tile budgets constant when swapping source and target."""
+    source, target = ("vienna", "austin") if reverse else ("austin", "vienna")
+    return {
+        (source, "train"): ("source", 2),
+        (target, "train"): ("pool", 3),
+        (target, "val"): ("test", 6),
+    }
 
 
 @dataclass(frozen=True)
@@ -39,17 +44,18 @@ class Patch:
         return f"images/{self.split}/{self.name}"
 
 
-def sample(rows):
+def sample(rows, reverse=False):
+    design = plan(reverse)
     by_tile = defaultdict(list)
     for row in rows:
         key = row["city"], row["split"]
         # The last row/column shifted to the image boundary can overlap a neighbor.
-        if key in PLAN and int(row["x0"]) % 512 == int(row["y0"]) % 512 == 0:
+        if key in design and int(row["x0"]) % 512 == int(row["y0"]) % 512 == 0:
             by_tile[key, row["source_tile"]].append(row)
 
     patches = []
     for (key, tile), candidates in sorted(by_tile.items()):
-        role, count = PLAN[key]
+        role, count = design[key]
         candidates.sort(key=lambda row: sha256(row["file_name"].encode()).digest())
         for row in candidates[:count]:
             patches.append(Patch(role, key[1], tile, int(row["image_id"]), row["file_name"]))
@@ -61,9 +67,9 @@ def sample(rows):
     return patches
 
 
-def catalog():
+def catalog(reverse=False):
     with (ROOT / "splits.csv").open(newline="") as stream:
-        return sample(csv.DictReader(stream))
+        return sample(csv.DictReader(stream), reverse)
 
 
 def validate(path, digest):
@@ -92,9 +98,12 @@ def fetch(name):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reverse", action="store_true", help="Prepare Vienna to Austin")
+    args = parser.parse_args()
     for metadata in HASHES:
         fetch(metadata)
-    patches = catalog()
+    patches = catalog(args.reverse)
     print(f"Downloading or verifying {len(patches)} patches", flush=True)
     with ThreadPoolExecutor(max_workers=4) as workers:
         for i, _ in enumerate(workers.map(fetch, [p.path for p in patches]), start=1):

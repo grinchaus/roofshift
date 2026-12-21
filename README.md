@@ -2,11 +2,11 @@
 
 A building segmenter trained on aerial images of Austin needs to work in Vienna. If a mapper can label 24 of 87 available patches, which should they pick?
 
-In this retrospective simulation, a batch chosen for both uncertainty and visual diversity reached **47.00% building IoU**. Random batches averaged **45.39%**. The advantage varies across Vienna and gets smaller if one particularly helpful tile is left out.
+In this retrospective simulation, a batch chosen for both uncertainty and visual diversity reached **47.00% building IoU**. Random batches averaged **45.39%**. Swapping the cities reverses the result. In Austin, the combined policy reached **27.52%**, below the random mean of **29.40%**.
 
 ![IoU by label budget and the combined policy’s gain over random on each of seven held-out Vienna tiles](reports/transfer.png)
 
-## Results
+## Austin → Vienna
 
 Scores are foreground intersection over union in percent. Random selection shows the mean and sample standard deviation over 30 permutations. The other policies use fixed selection rules. All runs share a model seed, a pixel sample per patch and the same test images.
 
@@ -22,13 +22,27 @@ At budget 24, the combined policy reduces false positive pixels from a random me
 
 The combined policy beats the random mean on **five of seven** held-out tiles. The largest gain is +5.29 percentage points on `vienna5.tif`. Recomputing pooled IoU without that tile reduces the overall gain from +1.61 to +0.64 points. Dropping each tile in turn gives gains ranging from +0.64 to +1.92 points. This is a sensitivity check on one city pair. The random band measures variation in which patches were selected, with geography held fixed.
 
+## Vienna → Austin
+
+Does the winning strategy transfer? A second run swaps the cities and keeps the model, sample sizes, selection rules, pixel budgets and random seeds fixed. This is a follow-up check on the same pair of cities. Each direction has its own held-out test set.
+
+| Austin patches labelled | Random | Uncertainty | Diversity | Uncertainty + diversity |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | **26.99 ± 0.68** | 26.93 | 26.16 | 26.94 |
+| 12 | 27.88 ± 0.58 | **27.98** | 26.98 | 25.99 |
+| 24 | 29.40 ± 0.83 | **29.86** | 28.75 | 27.52 |
+
+The Vienna-only model scores 25.41%. With all 87 Austin candidates it reaches 32.86%. At 24 labels, combining uncertainty with diversity beats the random mean on just one of seven Austin tiles. Its pooled difference from random is −1.87 percentage points before rounding the two IoUs. Omitting any single Austin tile leaves the difference negative. The ranking of policies depends on the target city in this test. These two directions cannot establish why.
+
+Inspect the [reverse split](reports/reverse/patches.csv), [acquisition orders](reports/reverse/orders.csv), [results](reports/reverse/metrics.csv) and [per-tile counts](reports/reverse/tiles.csv).
+
 ## Explore the numbers offline
 
-From the repository root, run `python3 -m roofshift.explore` and open `local/roofshift.html`. This step only uses the Python standard library and the included [per-tile counts](reports/tiles.csv). Change the label budget or remove one test tile to recompute the comparison. Look at false positives and missed pixels to see how the two errors trade off.
+From the repository root, run `python3 -m roofshift.explore` and open `local/roofshift.html`. This step only uses the Python standard library and the included [per-tile counts](reports/tiles.csv). Swap the cities, change the label budget or remove one test tile to recompute the comparison. Look at false positives and missed pixels to see how the two errors trade off.
 
 ## Reproduce the experiment
 
-Tested with Python 3.14 on macOS arm64. The downloader uses `curl`. The dataset cache takes about 347 MiB. The 101 CPU fits and evaluations took about two minutes after downloading the files.
+Tested with Python 3.14 on macOS arm64. The downloader uses `curl`. The dataset cache takes about 347 MiB for one direction and 400 MiB for both. Each direction takes 101 CPU fits and about two minutes on the test machine after download.
 
 ```sh
 python3.14 -m venv .venv
@@ -37,13 +51,15 @@ python -m pip install -r requirements.txt
 python -m roofshift.data
 python -m roofshift.experiment
 python -m roofshift.plot
+python -m roofshift.data --reverse
+python -m roofshift.experiment --reverse
 python -m roofshift.explore
 python -m unittest discover -s tests -v
 ```
 
 To inspect the included results offline, skip the data and experiment commands. The plot command reads the CSVs and prints the change after omitting each test tile. Tests check the split, rankings, mask holes, IoU, and agreement between per-tile counts and pooled scores.
 
-## How the replay works
+## How the Austin → Vienna replay works
 
 **Fix the geography.** The [sample](reports/patches.csv) comes from the Inria portion of PolyTopoBench. Each 512 × 512 patch belongs to a 5000 × 5000 original tile. Within each tile the sampler skips shifted border patches that could overlap neighbors and takes the lowest SHA-256 hashes of file names.
 
@@ -66,6 +82,6 @@ To inspect the included results offline, skip the data and experiment commands. 
 
 ## Scope and data credit
 
-A patch costs one unit regardless of the number or complexity of its buildings. Actual annotation time was never measured. The upstream training split already excludes patches without buildings, so this pool underrepresents empty land. Resolution reduction discards fine boundaries. The test uses just seven original Vienna tiles, and nearby geography can still be correlated.
+A patch costs one unit regardless of the number or complexity of its buildings. Actual annotation time was never measured. The upstream training split already excludes patches without buildings, so this pool underrepresents empty land. Resolution reduction discards fine boundaries. Each test uses just seven original tiles from one city, and nearby geography can still be correlated.
 
 The downloader pins [PolyTopoBench, Liu et al.](https://huggingface.co/datasets/PingL/PolyTopoBench/tree/91319835ea7fcbdad25105cbe90af58258259250/inria) and verifies checksums for both polygon catalogs and the split manifest. Imagery comes from the [Inria Aerial Image Labeling Dataset](https://project.inria.fr/aerialimagelabeling/), Maggiori et al. (2017). Building polygons are PolyTopoBench's aligned and corrected OpenStreetMap derivatives, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The images and masks stay in the local cache.

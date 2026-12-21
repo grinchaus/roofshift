@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RoofShift · Austin to Vienna</title>
+<title>RoofShift · Austin and Vienna</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#133445;--teal:#007669;--muted:#4e6774;--line:#d6e1e3;--orange:#ad4715}
@@ -36,11 +36,14 @@ section{padding:14px}header{gap:3px}.controls{font-size:14px}}
 </head>
 <body>
 <main>
-<header><b>ROOFSHIFT</b><span>Austin → Vienna &nbsp; / &nbsp; Building segmentation</span></header>
+<header><b>ROOFSHIFT</b><label class="controls">Transfer direction <select id="direction">
+  <option value="forward">Austin → Vienna</option>
+  <option value="reverse">Vienna → Austin</option>
+</select></label></header>
 <h1>Which images are worth labelling?</h1>
-<p>Choose a budget, then leave out a test tile to see how much the result depends on geography.</p>
+<p>Swap the cities, change your budget or leave out a test tile to see how much the result depends on geography.</p>
 <nav>
-  <div class="controls" id="budget" role="group" aria-label="Label budget"><span>Vienna patches to label</span></div>
+  <div class="controls" id="budget" role="group" aria-label="Label budget"><span id="budgetLabel">Patches to label</span></div>
   <label class="controls">Omit test tile <select id="omit"><option value="none">None</option></select></label>
 </nav>
 <div class="stats" aria-live="polite">
@@ -55,7 +58,7 @@ section{padding:14px}header{gap:3px}.controls{font-size:14px}}
   <section><h2>How much does each tile matter?</h2>
     <p>Combined minus random, in percentage points.</p>
     <table><thead><tr><th>Test tile</th><th>On this tile</th><th>Without it</th></tr></thead><tbody id="tiles"></tbody></table>
-    <small>Each row compares one original Vienna image with the pooled result on the other six.</small>
+    <small>Each row compares one original test tile with the pooled result on the other six.</small>
   </section>
 </div>
 <section><h2>Where the model makes mistakes</h2><p id="counts"></p></section>
@@ -74,10 +77,13 @@ const diff = stats => stats.spread.iou - stats.random.iou;
 const names = {spread:"Uncertainty + diversity",uncertainty:"Uncertainty",diversity:"Diversity",random:"Random"};
 const colors = {spread:"#007669",uncertainty:"#bd541c",diversity:"#8256a5",random:"#4667aa"};
 const count = n => n.toLocaleString("en-US");
-let budget = Object.keys(data).pop();
+let budget = Object.keys(data.forward).pop();
 
 function render() {
-  const {pooled, tiles} = data[budget];
+  const direction = el("direction").value;
+  const [source, target] = direction === "forward" ? ["Austin", "Vienna"] : ["Vienna", "Austin"];
+  el("budgetLabel").textContent = target + " patches to label";
+  const {pooled, tiles} = data[direction][budget];
   const omit = el("omit").value;
   const s = pooled[omit];
   const {spread, random} = s;
@@ -102,7 +108,7 @@ function render() {
     el("ranking").append(row);
   }
   el("axis").innerHTML = "<span>" + low + "%</span><span>Expanded IoU scale</span><span>" + high + "%</span>";
-  el("comparison").textContent = "Training only on Austin gives " + fmt(s.source.iou) + " IoU. With all 87 Vienna patches it reaches " + fmt(s.all.iou) + ".";
+  el("comparison").textContent = "Training only on " + source + " gives " + fmt(s.source.iou) + " IoU. With all 87 " + target + " patches it reaches " + fmt(s.all.iou) + ".";
   el("tiles").replaceChildren();
   for (const [name, local] of Object.entries(tiles)) {
     const row = document.createElement("tr");
@@ -119,16 +125,24 @@ function render() {
     count(spread.fn) + " building pixels. Random selection averaged " + count(random.fp) + " false positives and " +
     count(random.fn) + " missed building pixels.";
 }
-for (const b of Object.keys(data)) {
+for (const b of Object.keys(data.forward)) {
   const button = document.createElement("button");
   button.value = b;
   button.textContent = b;
   button.onclick = () => { budget = b; render(); };
   el("budget").append(button);
 }
-for (const tile of Object.keys(data[budget].tiles)) el("omit").add(new Option(tile, tile));
+function switchDirection() {
+  const tiles = data[el("direction").value][budget].tiles;
+  const menu = el("omit");
+  menu.replaceChildren(new Option("None", "none"));
+  for (const tile of Object.keys(tiles)) menu.add(new Option(tile, tile));
+  menu.value = "none";
+  render();
+}
+el("direction").onchange = switchDirection;
 el("omit").onchange = render;
-render();
+switchDirection();
 </script>
 </body>
 </html>
