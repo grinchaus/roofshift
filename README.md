@@ -1,10 +1,26 @@
 # RoofShift
 
-A building segmenter trained on aerial images of Austin needs to work in Vienna. A mapper can label 24 of 87 available patches. Should they commit to one queue or let the model change its priorities after each batch?
+[Кратко на русском · PDF, 1 страница](docs/overview-ru.pdf)   ·   [Study design](docs/transfer.md)   ·   [Annotation budget](docs/effort.md)
 
-**The answer depends on the city and the budget.** After 24 labels, updating the uncertainty scores every four patches improved building IoU in four of five runs in Vienna and all five runs in Austin. At 12 labels it helped in just one of five Vienna runs. IoU measures the overlap between predicted and labelled buildings. Each pair of strategies gets the same candidate images, data split and training pixel locations.
+A building segmenter trained on aerial images of Austin has to work in a new region. A mapper can label 24 of 87 candidate patches. Should they decide the entire queue up front, or let the model change its priorities after each batch?
 
-The figure shows the original run with Extra Trees seed 17. When visual diversity enters the score, updating the queue slightly reduces final IoU in both cities on this run. The [seed comparison](#how-much-does-training-randomness-matter) repeats the uncertainty experiment with four additional seeds.
+**With 24 labels, updating the queue every four patches improved building IoU in all four target regions. With 12 labels it helped in only two.** IoU measures the overlap between predicted and labelled building pixels. Each pair of strategies uses the same source model, candidate pool, test tiles and sampled training pixels.
+
+![Change in building IoU over fixed uncertainty and random selection in four regions](reports/transfer/regions.png)
+
+## Experiments
+
+| Question | Finding | Evidence |
+| --- | --- | --- |
+| Does re-ranking help outside Vienna? | At 24 labels the gain over fixed uncertainty ranges from +0.47 to +2.34 percentage points across Chicago, Kitsap County, Western Tyrol and Vienna. | [Four-region protocol](docs/transfer.md) |
+| What if some patches take more work? | In Vienna a model that estimates geometry cost selected 25 patches instead of 20 at the same simulated budget. IoU went from 44.74% to 46.60%. In Austin the cheapest-first rule edged ahead. | [Cost experiment](docs/effort.md) |
+| Does the training seed change the outcome? | In the two-way Austin/Vienna experiment, feedback helped at 24 labels in four of five Vienna runs and all five Austin runs. | [Seed comparison](#how-much-does-training-randomness-matter) |
+
+The geographic test uses one model seed and seven test tiles per target. The two-city cost study treats polygon vertices as a proxy for annotation effort. Human labelling time was never measured.
+
+## Austin and Vienna in both directions
+
+The figure shows Extra Trees seed 17. When visual diversity enters the score, updating the queue slightly reduces final IoU in both cities on this run.
 
 ![Fixed and adaptive selection compared with random batches in both cities](reports/active/rounds.png)
 
@@ -104,6 +120,8 @@ python -m roofshift.sensitivity
 python -m roofshift.explore
 python -m unittest discover -s tests -v
 ```
+
+To extend this cache to all four target regions, run `python -m roofshift.transfer_data`, `python -m roofshift.transfer` and `python -m roofshift.transfer_plot`. The two-city cost study runs separately with `python -m roofshift.effort`. Both procedures rely on the original control CSVs included here.
 
 **Shortcuts.** With both datasets cached and the original CSVs in place, run `python -m roofshift.active` to replay the main comparison. The five-seed check runs separately with `python -m roofshift.sensitivity`. For one direction only, use `python -m roofshift.active --target vienna` or `python -m roofshift.active --target austin`. For offline analysis of the checked-in results, run `python -m roofshift.active_plot` to regenerate the figure and print the effect of omitting individual tiles.
 

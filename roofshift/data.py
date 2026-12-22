@@ -21,9 +21,9 @@ HASHES = {
 }
 
 
-def plan(reverse=False):
+def plan(reverse=False, target_city="vienna"):
     """Keep the per-tile budgets constant when swapping source and target."""
-    source, target = ("vienna", "austin") if reverse else ("austin", "vienna")
+    source, target = (target_city, "austin") if reverse else ("austin", target_city)
     return {
         (source, "train"): ("source", 2),
         (target, "train"): ("pool", 3),
@@ -44,8 +44,8 @@ class Patch:
         return f"images/{self.split}/{self.name}"
 
 
-def sample(rows, reverse=False):
-    design = plan(reverse)
+def sample(rows, reverse=False, *, target_city="vienna"):
+    design = plan(reverse, target_city)
     by_tile = defaultdict(list)
     for row in rows:
         key = row["city"], row["split"]
@@ -67,9 +67,9 @@ def sample(rows, reverse=False):
     return patches
 
 
-def catalog(reverse=False):
+def catalog(reverse=False, *, target_city="vienna"):
     with (ROOT / "splits.csv").open(newline="") as stream:
-        return sample(csv.DictReader(stream), reverse)
+        return sample(csv.DictReader(stream), reverse, target_city=target_city)
 
 
 def validate(path, digest):
