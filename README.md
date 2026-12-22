@@ -1,12 +1,57 @@
 # RoofShift
 
-A building segmenter trained on aerial images of Austin needs to work in Vienna. If a mapper can label 24 of 87 available patches, which should they pick?
+A building segmenter trained on aerial images of Austin needs to work in Vienna. A mapper can label 24 of 87 available patches. Should they commit to one queue or let the model change its priorities after each batch?
 
-In this retrospective simulation, a batch chosen for both uncertainty and visual diversity reached **47.00% building IoU**. Random batches averaged **45.39%**. Swapping the cities reverses the result. In Austin, the combined policy reached **27.52%**, below the random mean of **29.40%**.
+**The answer depends on the city and the budget.** After 24 labels, updating the uncertainty scores every four patches improved building IoU in four of five runs in Vienna and all five runs in Austin. At 12 labels it helped in just one of five Vienna runs. IoU measures the overlap between predicted and labelled buildings. Each pair of strategies gets the same candidate images, data split and training pixel locations.
+
+The figure shows the original run with Extra Trees seed 17. When visual diversity enters the score, updating the queue slightly reduces final IoU in both cities on this run. The [seed comparison](#how-much-does-training-randomness-matter) repeats the uncertainty experiment with four additional seeds.
+
+![Fixed and adaptive selection compared with random batches in both cities](reports/active/rounds.png)
+
+## What changes when the model gets feedback?
+
+Each pair below shows **fixed → adaptive** building IoU in percent for the original run. At four labels, each adaptive policy exactly matches its fixed counterpart. At 12 and 24, they can disagree. The last column counts patches selected by both versions at budget 24.
+
+| Target | Policy | 12 labels | 24 labels | Change at 24, pp | Shared patches |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Vienna | Uncertainty | 44.12 → 43.82 | 45.16 → **47.50** | +2.34 | 16 / 24 |
+| Vienna | Uncertainty + diversity | 45.54 → 46.06 | 47.00 → 46.62 | −0.38 | 21 / 24 |
+| Austin | Uncertainty | 27.98 → 28.93 | 29.86 → **30.24** | +0.38 | 22 / 24 |
+| Austin | Uncertainty + diversity | 25.99 → 25.99 | 27.52 → 27.34 | −0.18 | 19 / 24 |
+
+At 24 labels, updated uncertainty finished 2.10 points above the random mean in Vienna and 0.84 above it in Austin. At 12 labels in Vienna, it trailed both the fixed queue and random selection. The useful choice depends on when labelling stops.
+
+**One decision in detail.** A Vienna patch called `vienna25-x0512-y4096.tif` started 15th in the uncertainty queue. After the first batch, its ambiguity rose from 0.668 to 0.759. The new model picked it fifth. The decision logs for [Vienna](reports/active/decisions.csv) and [Austin](reports/reverse/active/decisions.csv) record each pick's original rank and its ambiguity before and after feedback.
+
+### Protocol and checks
+
+1. Start each policy with the same source model and a pool of 87 candidate images. Keep the model seed and sampled pixels identical within each paired comparison.
+2. Commit to four unseen patches before revealing any of their masks. Refit from scratch on the source plus all target masks acquired so far. Repeat for six batches.
+3. The fixed queue keeps the original scores. The adaptive policy re-scores the remaining pool after each of the first five batches. The combined policy keeps the original visual scale and measures novelty against every patch already picked, including earlier choices in the same batch.
+4. Save models at 4, 12 and 24 labels. Only after all four trajectories in that direction are complete, load the test images and masks. Check that the fixed queues reproduce the original choices and per-tile pixel counts at every checkpoint. The same 30 random permutations serve as controls.
+
+At 24 labels the gain from updating uncertainty appeared on four of seven Vienna tiles and six of seven Austin tiles. Omitting one tile at a time leaves the gain positive, ranging from +0.26 to +2.75 points in Vienna and +0.16 to +0.47 in Austin. The smaller Austin difference for the combined policy changes sign under some omissions.
+
+For the main run, see [Vienna scores](reports/active/metrics.csv), [Vienna tiles](reports/active/tiles.csv), [Austin scores](reports/reverse/active/metrics.csv) and [Austin tiles](reports/reverse/active/tiles.csv).
+
+## How much does training randomness matter?
+
+For uncertainty alone, [repeat the entire selection process](roofshift/sensitivity.py) with Extra Trees seeds 17 through 21. For each seed, fit the source model, rebuild both queues and refit the segmenter at every round. Both queues start with the same four patches within each run. Positive changes favor adaptive selection. Each difference is measured in percentage points on all seven target test tiles.
+
+| Target | Labels | Adaptive wins | Mean change | Min to max |
+| --- | ---: | ---: | ---: | ---: |
+| Vienna | 12 | 1 / 5 | −0.32 | −0.90 to +0.11 |
+| Vienna | 24 | 4 / 5 | +1.65 | −0.13 to +2.34 |
+| Austin | 12 | 4 / 5 | +0.75 | −0.14 to +1.24 |
+| Austin | 24 | 5 / 5 | +0.61 | +0.18 to +0.99 |
+
+The [Vienna](reports/active/model_seeds.csv) and [Austin](reports/reverse/active/model_seeds.csv) tables include the pixel counts behind every comparison. The five seeds use the same test geography. They measure training variability and cannot establish how the method would transfer to a third city. The combined policy was tested only at the reference seed.
+
+## Fixed queues and random controls
 
 ![IoU by label budget and the combined policy’s gain over random on each of seven held-out Vienna tiles](reports/transfer.png)
 
-## Austin → Vienna
+### Austin → Vienna
 
 Scores are foreground intersection over union in percent. Random selection shows the mean and sample standard deviation over 30 permutations. The other policies use fixed selection rules. All runs share a model seed, a pixel sample per patch and the same test images.
 
@@ -22,7 +67,7 @@ At budget 24, the combined policy reduces false positive pixels from a random me
 
 The combined policy beats the random mean on **five of seven** held-out tiles. The largest gain is +5.29 percentage points on `vienna5.tif`. Recomputing pooled IoU without that tile reduces the overall gain from +1.61 to +0.64 points. Dropping each tile in turn gives gains ranging from +0.64 to +1.92 points. This is a sensitivity check on one city pair. The random band measures variation in which patches were selected, with geography held fixed.
 
-## Vienna → Austin
+### Vienna → Austin
 
 Does the winning strategy transfer? A second run swaps the cities and keeps the model, sample sizes, selection rules, pixel budgets and random seeds fixed. This is a follow-up check on the same pair of cities. Each direction has its own held-out test set.
 
@@ -38,11 +83,11 @@ Inspect the [reverse split](reports/reverse/patches.csv), [acquisition orders](r
 
 ## Explore the numbers offline
 
-From the repository root, run `python3 -m roofshift.explore` and open `local/roofshift.html`. This step only uses the Python standard library and the included [per-tile counts](reports/tiles.csv). Swap the cities, change the label budget or remove one test tile to recompute the comparison. Look at false positives and missed pixels to see how the two errors trade off.
+From the repository root, run `python3 -m roofshift.explore` and open `local/roofshift.html`. This step only uses the Python standard library and the included CSVs. The default compares adaptive uncertainty with the fixed uncertainty queue at 24 labels. Swap directions, budgets or strategies to compare active learning with a fixed queue or random selection. Omit a test tile to see how false positives and missed building pixels change. The training seed comparison appears when comparing adaptive and fixed uncertainty on all test tiles.
 
 ## Reproduce the experiment
 
-Tested with Python 3.14 on macOS arm64. The downloader uses `curl`. The dataset cache takes about 347 MiB for one direction and 400 MiB for both. Each direction takes 101 CPU fits and about two minutes on the test machine after download.
+Tested with Python 3.14 on macOS arm64. The downloader uses `curl`. The dataset cache takes about 347 MiB for one direction and 400 MiB for both. After download, the fixed baselines take about two minutes per direction. Replaying all four active learning comparisons in both directions took another 109 seconds on the test machine.
 
 ```sh
 python3.14 -m venv .venv
@@ -53,11 +98,16 @@ python -m roofshift.experiment
 python -m roofshift.plot
 python -m roofshift.data --reverse
 python -m roofshift.experiment --reverse
+python -m roofshift.active
+python -m roofshift.active_plot
+python -m roofshift.sensitivity
 python -m roofshift.explore
 python -m unittest discover -s tests -v
 ```
 
-To inspect the included results offline, skip the data and experiment commands. The plot command reads the CSVs and prints the change after omitting each test tile. Tests check the split, rankings, mask holes, IoU, and agreement between per-tile counts and pooled scores.
+**Shortcuts.** With both datasets cached and the original CSVs in place, run `python -m roofshift.active` to replay the main comparison. The five-seed check runs separately with `python -m roofshift.sensitivity`. For one direction only, use `python -m roofshift.active --target vienna` or `python -m roofshift.active --target austin`. For offline analysis of the checked-in results, run `python -m roofshift.active_plot` to regenerate the figure and print the effect of omitting individual tiles.
+
+Tests cover split leakage, label requests, duplicate picks, first-batch equality, diversity across rounds, mask holes, and agreement between per-tile and pooled scores.
 
 ## How the Austin → Vienna replay works
 

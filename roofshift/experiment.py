@@ -22,7 +22,7 @@ def pixel_sample(n_patches):
     return np.stack([rng.choice(SIDE**2, PIXELS, replace=False) for _ in range(n_patches)])
 
 
-def fit(x, y, sampled, indices):
+def fit(x, y, sampled, indices, *, model_seed=17):
     chosen = np.sort(indices)
     rows = chosen[:, None]
     pixels = sampled[chosen]
@@ -30,7 +30,7 @@ def fit(x, y, sampled, indices):
     train_y = y.reshape(len(y), -1)[rows, pixels]
     model = ExtraTreesClassifier(
         n_estimators=32, max_depth=15, min_samples_leaf=4, class_weight="balanced",
-        random_state=17, n_jobs=2,
+        random_state=model_seed, n_jobs=2,
     )
     model.fit(train_x.reshape(-1, x.shape[-1]), train_y.ravel())
     # Reduce tree predictions in a fixed order, including near the decision boundary.

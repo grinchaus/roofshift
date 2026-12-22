@@ -1,4 +1,4 @@
-"""One-shot batch acquisition. No target masks enter this module."""
+"""Batch acquisition. No target masks enter this module."""
 
 import numpy as np
 from scipy.spatial.distance import cdist
@@ -16,15 +16,20 @@ def summaries(features):
     return np.hstack([cues.mean((1, 2)), cues.std((1, 2))])
 
 
-def spread(descriptors, scores=None):
+def spread(descriptors, scores=None, *, prefix=(), limit=None):
     """Farthest-first traversal, optionally mixed with uncertainty rank."""
     std = descriptors.std(axis=0)
     z = (descriptors - descriptors.mean(axis=0)) / np.maximum(std, 1e-6)
     distances = cdist(z, z)
     remaining = np.ones(len(z), dtype=bool)
     nearest = np.full(len(z), np.inf)
-    order = []
-    for _ in range(len(z)):
+    # A new round keeps the same visual scale and all previous coverage.
+    order = list(prefix)
+    if order:
+        remaining[order] = False
+        nearest = distances[order].min(axis=0)
+    stop = len(z) if limit is None else limit
+    while len(order) < stop:
         ids = np.flatnonzero(remaining)
         if scores is None:
             # Start at the sample closest to the standardized pool centroid.

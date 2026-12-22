@@ -36,16 +36,46 @@ def scenarios(rows):
         for tile in tiles:
             pooled[tile] = summarize([r for r in selected if r["tile"] != tile])
             scores = summarize([r for r in selected if r["tile"] == tile])
-            by_tile[tile] = scores["spread"]["iou"] - scores["random"]["iou"]
+            by_tile[tile] = scores
         output[budget] = dict(pooled=pooled, tiles=by_tile)
     return output
 
 
+def read(path):
+    with path.open(newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def study(root):
+    """Match both experiments on geography, budgets and acquisition order."""
+    fixed = read(root / "tiles.csv")
+    active = read(root / "active/tiles.csv")
+    decisions = read(root / "active/decisions.csv")
+    policies = ("uncertainty", "spread")
+    expected = {(r["policy"] + "_active", r["budget"], r["tile"], r["seed"])
+                for r in fixed if r["policy"] in policies}
+    actual = {(r["policy"], r["budget"], r["tile"], r["seed"]) for r in active}
+    if expected != actual or len(active) != len(expected):
+        raise ValueError(f"{root}: active and fixed comparisons need the same tiles and budgets")
+
+    seeds = read(root / "active/model_seeds.csv")
+    results = scenarios(fixed + active)
+    for budget, data in results.items():
+        data["seeds"] = {r["model_seed"]: float(r["change_pp"]) for r in seeds
+                         if int(r["budget"]) == budget}
+        data["shared"] = {}
+        for policy in policies:
+            records = [r for r in decisions if r["policy"] == policy + "_active"
+                       and int(r["rank"]) <= budget]
+            if (len(records) != budget or len({r["name"] for r in records}) != budget
+                    or {int(r["rank"]) for r in records} != set(range(1, budget + 1))):
+                raise ValueError(f"{root}: incomplete or repeated picks in {policy}")
+            data["shared"][policy] = sum(int(r["fixed_rank"]) <= budget for r in records)
+    return results
+
+
 def main():
-    data = {}
-    for direction, path in (("forward", "reports/tiles.csv"), ("reverse", "reports/reverse/tiles.csv")):
-        with Path(path).open(newline="") as stream:
-            data[direction] = scenarios(list(csv.DictReader(stream)))
+    data = {"forward": study(Path("reports")), "reverse": study(Path("reports/reverse"))}
     template = Path(__file__).with_name("explorer.html").read_text(encoding="utf-8")
     payload = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
     dest = Path("local/roofshift.html")

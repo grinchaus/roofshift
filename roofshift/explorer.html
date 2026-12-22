@@ -20,7 +20,7 @@ button,select{font:inherit;cursor:pointer;background:white;color:var(--ink);bord
 button[aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
 button:focus-visible,select:focus-visible{outline:3px solid #efb16c;outline-offset:3px}
 section,.stats div{padding:20px;background:white;border-radius:14px;border:1px solid var(--line);min-width:0}
-.stats div{flex:1}.stats b{font-size:clamp(24px,3vw,34px);display:block;letter-spacing:-.03em}
+.stats{align-items:stretch}.stats div{flex:1;display:grid;align-content:space-between}.stats b{font-size:clamp(24px,3vw,34px);display:block;letter-spacing:-.03em}
 .grid{margin:14px 0;align-items:stretch}.grid section{flex:1}.grid section:first-child{flex:1.15}
 .line{justify-content:space-between;gap:5px;margin:17px 0 6px}
 .rail{background:#e8eff0;border-radius:5px;height:7px}.rail div{height:100%;border-radius:5px}
@@ -29,6 +29,11 @@ td,th{padding:9px 3px;border-top:1px solid var(--line)}th{font-weight:550;color:
 td:first-child,th:first-child{text-align:left}tr.active{background:#e2f4ef}
 .positive{color:var(--teal)}.negative{color:var(--orange)}#comparison{margin-top:22px}
 #counts{margin-top:6px}footer{margin-top:18px}#axis{display:flex;justify-content:space-between;margin:9px 0 0}
+.compare{margin:0 0 16px}.compare select{max-width:100%}
+#round{margin-top:14px}#seeds{margin:14px 0}
+#deltas{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
+#deltas div{flex:1;min-width:100px;padding:8px 12px;border-left:3px solid currentColor;background:#f5f8f8}
+#deltas b{display:block;font-size:18px}.line b{white-space:nowrap}
 @media(max-width:780px){main{margin:22px auto}.grid{display:block}.grid section+section{margin-top:14px}
 .stats{gap:7px}.stats div{padding:10px}.stats b{font-size:clamp(17px,4.7vw,24px)}.stats small{font-size:12px}
 section{padding:14px}header{gap:3px}.controls{font-size:14px}}
@@ -40,29 +45,47 @@ section{padding:14px}header{gap:3px}.controls{font-size:14px}}
   <option value="forward">Austin → Vienna</option>
   <option value="reverse">Vienna → Austin</option>
 </select></label></header>
-<h1>Which images are worth labelling?</h1>
-<p>Swap the cities, change your budget or leave out a test tile to see how much the result depends on geography.</p>
+<h1>When should we update the queue?</h1>
+<p>The mapper labels four aerial patches per round. Both models learn from every batch.
+Only the adaptive queue updates its scores for the remaining patches.</p>
 <nav>
   <div class="controls" id="budget" role="group" aria-label="Label budget"><span id="budgetLabel">Patches to label</span></div>
   <label class="controls">Omit test tile <select id="omit"><option value="none">None</option></select></label>
 </nav>
+<label class="controls compare">Compare
+  <select id="contrast">
+    <option value="uncertainty_active|uncertainty">Uncertainty · adaptive vs fixed</option>
+    <option value="spread_active|spread">Combined · adaptive vs fixed</option>
+    <option value="uncertainty_active|random">Adaptive uncertainty vs random</option>
+    <option value="spread_active|random">Adaptive combined vs random</option>
+    <option value="uncertainty|random">Fixed uncertainty vs random</option>
+    <option value="spread|random">Fixed combined vs random</option>
+    <option value="diversity|random">Diversity vs random</option>
+  </select>
+</label>
 <div class="stats" aria-live="polite">
-  <div><small>Combined IoU</small><b id="combined"></b></div>
-  <div><small>Random IoU</small><b id="random"></b></div>
+  <div><small id="firstLabel"></small><b id="first"></b></div>
+  <div><small id="secondLabel"></small><b id="second"></b></div>
   <div><small>Difference</small><b id="change"></b></div>
 </div>
+<p id="round"></p>
 <div class="grid">
   <section><h2>Selection strategies</h2><p id="subtitle"></p>
     <div id="ranking"></div><small id="axis"></small><p id="comparison"></p>
   </section>
   <section><h2>How much does each tile matter?</h2>
-    <p>Combined minus random, in percentage points.</p>
+    <p>First strategy minus second, in percentage points.</p>
     <table><thead><tr><th>Test tile</th><th>On this tile</th><th>Without it</th></tr></thead><tbody id="tiles"></tbody></table>
-    <small>Each row compares one original test tile with the pooled result on the other six.</small>
+    <small>Each row compares one original test tile with the other six pooled together. Omitting a tile changes the evaluation only.</small>
   </section>
 </div>
+<section id="seeds" hidden>
+  <h2>Does the result depend on the training seed?</h2>
+  <p id="variation"></p><div id="deltas"></div>
+  <small>Each run rebuilds both uncertainty queues from scratch. The training images, sampled pixels and all seven test tiles stay fixed. The main comparison uses seed 17.</small>
+</section>
 <section><h2>Where the model makes mistakes</h2><p id="counts"></p></section>
-<footer><small>Retrospective simulation on the Inria subset of PolyTopoBench. Each patch counts as one unit.
+<footer><small>Combined ranks images by uncertainty and visual diversity. Retrospective simulation on the Inria subset of PolyTopoBench. Each patch counts as one unit.
 IoU is the number of correctly predicted building pixels divided by the union of predicted and labelled building pixels.
 The random baseline averages separate runs after pooling each run's counts over the included tiles.</small></footer>
 </main>
@@ -73,9 +96,10 @@ const el = id => document.getElementById(id);
 const fmt = value => value.toFixed(2) + "%";
 const delta = value => (value >= 0 ? "+" : "−") + Math.abs(value).toFixed(2);
 const sign = value => value >= 0 ? "positive" : "negative";
-const diff = stats => stats.spread.iou - stats.random.iou;
-const names = {spread:"Uncertainty + diversity",uncertainty:"Uncertainty",diversity:"Diversity",random:"Random"};
-const colors = {spread:"#007669",uncertainty:"#bd541c",diversity:"#8256a5",random:"#4667aa"};
+const names = {spread:"Fixed combined",uncertainty:"Fixed uncertainty",diversity:"Diversity",random:"Random",
+  uncertainty_active:"Adaptive uncertainty",spread_active:"Adaptive combined"};
+const colors = {spread:"#569783",uncertainty:"#d29157",diversity:"#8256a5",random:"#4667aa",
+  uncertainty_active:"#ad4715",spread_active:"#007669"};
 const count = n => n.toLocaleString("en-US");
 let budget = Object.keys(data.forward).pop();
 
@@ -83,18 +107,27 @@ function render() {
   const direction = el("direction").value;
   const [source, target] = direction === "forward" ? ["Austin", "Vienna"] : ["Vienna", "Austin"];
   el("budgetLabel").textContent = target + " patches to label";
-  const {pooled, tiles} = data[direction][budget];
+  const {pooled, tiles, shared, seeds} = data[direction][budget];
   const omit = el("omit").value;
   const s = pooled[omit];
-  const {spread, random} = s;
+  const [a, b] = el("contrast").value.split("|");
+  const diff = stats => stats[a].iou - stats[b].iou;
+  const {random} = s;
   for (const button of el("budget").querySelectorAll("button")) {
     button.setAttribute("aria-pressed", String(button.value === budget));
   }
-  el("combined").textContent = fmt(spread.iou);
-  el("random").textContent = fmt(random.iou);
+  el("firstLabel").textContent = names[a] + " IoU";
+  el("secondLabel").textContent = names[b] + " IoU";
+  el("first").textContent = fmt(s[a].iou);
+  el("second").textContent = fmt(s[b].iou);
+  const family = a.split("_")[0];
+  const overlap = family in shared ? " Fixed and adaptive " + family.replace("spread", "combined") +
+    " queues share " + shared[family] + " of " + budget + " patches." : "";
+  el("round").textContent = "Round " + Number(budget)/4 + " of 6." + overlap +
+    (budget === "4" ? " The first batch is selected before any feedback." : "");
   el("change").textContent = delta(diff(s)) + " pp";
   el("change").className = sign(diff(s));
-  el("subtitle").textContent = "Building IoU. Random shows mean ± one SD across " + random.n + " selections.";
+  el("subtitle").textContent = "Building IoU at model seed 17. Random shows mean ± one SD across " + random.n + " selections.";
   const policies = Object.keys(names).sort((a,b) => s[b].iou - s[a].iou);
   const low = Math.floor(Math.min(...policies.map(p => s[p].iou))) - 1;
   const high = Math.ceil(Math.max(...policies.map(p => s[p].iou))) + 1;
@@ -113,7 +146,7 @@ function render() {
   for (const [name, local] of Object.entries(tiles)) {
     const row = document.createElement("tr");
     if (omit === name) row.className = "active";
-    for (const value of [name.replace(".tif",""), local, diff(pooled[name])]) {
+    for (const value of [name.replace(".tif",""), diff(local), diff(pooled[name])]) {
       const cell = document.createElement("td");
       cell.textContent = typeof value === "number" ? delta(value) : value;
       if (typeof value === "number") cell.className = sign(value);
@@ -121,9 +154,29 @@ function render() {
     }
     el("tiles").append(row);
   }
-  el("counts").textContent = "The combined policy produced " + count(spread.fp) + " false positive pixels and missed " +
-    count(spread.fn) + " building pixels. Random selection averaged " + count(random.fp) + " false positives and " +
-    count(random.fn) + " missed building pixels.";
+  el("seeds").hidden = !(a === "uncertainty_active" && b === "uncertainty" && omit === "none");
+  if (!el("seeds").hidden) {
+    const changes = Object.values(seeds);
+    const average = changes.reduce((x, y) => x + y, 0) / changes.length;
+    const wins = changes.filter(x => x > 0).length;
+    el("variation").textContent = budget === "4" ? "Both queues start with the same four patches within each run." :
+      "Updating the queue improved IoU in " + wins + " of " + changes.length +
+      " runs. Mean change across model seeds was " + delta(average) + " pp.";
+    el("deltas").replaceChildren();
+    for (const [seed, change] of Object.entries(seeds)) {
+      const row = document.createElement("div");
+      row.className = sign(change);
+      const label = document.createElement("small");
+      label.textContent = "Seed " + seed;
+      const number = document.createElement("b");
+      number.textContent = delta(change) + " pp";
+      row.append(label, number);
+      el("deltas").append(row);
+    }
+  }
+  const mistakes = p => names[p] + (p === "random" ? " averaged " : " produced ") +
+    count(s[p].fp) + " false positive pixels and " + count(s[p].fn) + " missed building pixels.";
+  el("counts").textContent = mistakes(a) + " " + mistakes(b);
 }
 for (const b of Object.keys(data.forward)) {
   const button = document.createElement("button");
@@ -141,6 +194,7 @@ function switchDirection() {
   render();
 }
 el("direction").onchange = switchDirection;
+el("contrast").onchange = render;
 el("omit").onchange = render;
 switchDirection();
 </script>
